@@ -1,7 +1,7 @@
 //https://github.com/actions/toolkit/tree/main/packages/
-import {PathOrFileDescriptor} from "fs";
+import fs, {PathOrFileDescriptor} from "fs";
+import {execSync} from "child_process";
 import {
-    cmd, cmdLog,
     Dependency,
     isEmpty,
     License,
@@ -16,7 +16,6 @@ import os from "os";
 import {updateBadges} from "./badges_shield_updater";
 import {saveToFiles} from "./license_writer";
 
-const fs = require('fs');
 const core = require('@actions/core');
 
 const VERSION_PATTERN = /(\d+[\.*\d]*)/gmi
@@ -43,7 +42,10 @@ if (require.main === module) {
         let failLicenseRegex = core.getInput('fail-license-regex') || null;
         let failDependencyRegex = core.getInput('fail-dependency-regex') || null;
         const outputDir = core.getInput('output-dir');
-        let deep = parseInt(core.getInput('deep')) || -1;
+        const deep = Number(core.getInput('deep') || '-1');
+        if (!Number.isSafeInteger(deep) || deep < -1) {
+            throw new Error('deep must be -1 or a non-negative integer');
+        }
         let excludeScopes = core.getInput('exclude-scopes') || null;
         let nullToEmpty = core.getInput('null-to-empty') || null;
 
@@ -91,8 +93,7 @@ function run(
     nullToEmpty: boolean
 ): RunResult {
     //DEFAULTS
-    let platform = process.platform;
-    excludeScopes = isEmpty(excludeScopes) ? null : excludeScopes?.trim().toLowerCase().replace(' ', '') || null;
+    const excluded = (excludeScopes || '').toLowerCase().split(',').map(scope => scope.trim()).filter(Boolean);
     if (!outputDir) {
         outputDir = path.join(workDir.toString(), 'target', 'maven-license-info-action');
     } else if (!path.isAbsolute(outputDir.toString())) {
@@ -103,59 +104,76 @@ function run(
     result.set('fail-license-regex', failLicenseRegex);
     result.set('fail-dependency-regex', failDependencyRegex);
     result.set('output-dir', outputDir.toString());
-    result.set('exclude-scopes', excludeScopes);
+    result.set('exclude-scopes', excluded.join(',') || null);
     result.set('null-to-empty', nullToEmpty);
-    if (fs.readdirSync(workDir.toString(), {withFileTypes: true}).length === 0) {
-        return {result, errors: [`Empty work-dir [${workDir}] - nothing to process`]}
-    }
-    fs.mkdirSync(outputDir.toString(), {recursive: true});
-    const errors: string[] = [];
-    const scopeResult: ScopeResult = getResultsForScopes(excludeScopes, outputDir, workDir, platform, errors);
+    const destination = outputDir.toString();
+    let staging: string | undefined;
+    try {
+        if (fs.readdirSync(workDir.toString()).length === 0) {
+            throw new Error(`Empty work-dir [${workDir}] - nothing to process`);
+        }
+        fs.mkdirSync(destination, {recursive: true});
+        staging = fs.mkdtempSync(path.join(destination, '.license-'));
+        const scopes = AVAILABLE_SCOPES.filter(scope => !excluded.includes(scope));
+        const scopeResult = getResultsForScopes(scopes, staging, workDir.toString());
+        const licenses = scopeResult.licenses
+            .filter((l, i, list) => i === list.findIndex(item => item.name === l.name && item.version === l.version))
+            .sort((a, b) => a.toString().localeCompare(b.toString()));
+        const dependencies = scopeResult.dependencies
+            .filter((d, i, list) => i === list.findIndex(item => item.line === d.line))
+            .sort((a, b) => a.line.localeCompare(b.line));
+        const errors = checkDependencies(dependencies, failLicenseRegex, failDependencyRegex);
 
-    //sort && unique
-    let licenses = scopeResult.licenses.filter((l, i, list) => i === list.findIndex((item) => item.name === l.name && item.version === l.version)).sort((a, b) => `${a.toString()}`.localeCompare(`${b.toString()}`));
-    let dependencies = scopeResult.dependencies.filter((d, i, list) => i === list.findIndex((item) => item.line === d.line)).sort((a, b) => `${a.line}`.localeCompare(`${b.line}`));
-    saveToFiles(scopeResult, outputDir);
-    setOutputs(result, licenses, dependencies);
-    updateBadges(result, workDir, deep);
-    const dependencyErrors = checkDependencies(dependencies, failLicenseRegex, failDependencyRegex);
-    const allErrors = errors.concat(dependencyErrors);
-    result.set('errors', JSON.stringify(allErrors));
-    return {
-        result: sortMap(nullToEmpty ? replaceNullWithEmptyMap(result) : result),
-        errors: allErrors
-    };
+        // Replace files only after successful generation. Never write through an existing link.
+        const reports = path.join(staging, 'reports');
+        fs.mkdirSync(reports);
+        saveToFiles(scopeResult, reports);
+        for (const scope of scopes) {
+            fs.renameSync(path.join(staging, `${scope}.raw`), path.join(destination, `${scope}.raw`));
+        }
+        for (const file of fs.readdirSync(reports)) {
+            fs.renameSync(path.join(reports, file), path.join(destination, file));
+        }
+        setOutputs(result, licenses, dependencies);
+        updateBadges(result, workDir, deep);
+        result.set('errors', JSON.stringify(errors));
+        return {result: sortMap(nullToEmpty ? replaceNullWithEmptyMap(result) : result), errors};
+    } catch (error) {
+        const errors = [error instanceof Error ? error.message : String(error)];
+        result.set('errors', JSON.stringify(errors));
+        return {result, errors};
+    } finally {
+        if (staging) fs.rmSync(staging, {recursive: true, force: true});
+    }
 }
 
-function extractDependencies(line: string, scope: string): Dependency {
-    const dependency: Dependency = new Dependency();
-    let matches = line.match(/(\(.*?\)\s*)/g);
-    if (matches && matches.length > 1) {
-        let dependencyStr = matches[matches.length - 1];
-        let urlStart = Math.max(Math.max(dependencyStr.indexOf('https:'), dependencyStr.indexOf('http:')), dependencyStr.indexOf('${'));
-        dependency.scope = scope;
-        dependency.url = clearValue(dependencyStr.substring(urlStart));
-        dependency.line = clearValue(dependencyStr.substring(0, urlStart));
-        dependency.group = clearValue(dependency.line.split(':')[0]);
-        dependency.artifact = clearValue(dependency.line.split(':')[1]);
-        dependency.version = clearValue(dependency.line.split(':')[2]);
-        //(GPL2 w/ CPE)
-        for (const licenseStr of matches.slice(0, -1).flatMap((item) => item.split('w/')).flatMap((item) => item.split('/'))) {
-            let versions = licenseStr.match(VERSION_PATTERN);
-            let licenseVersion = versions && versions.length > 0 ? versions[versions.length - 1] : '';
-            let licenseNames = licenseStr.match(LICENSE_NAME_PATTERN);
-            let licenseName = licenseNames && licenseNames.length > 0 ? licenseNames[0] : '';
-            licenseName = licenseName.toLowerCase().endsWith(' v') ? licenseName.substring(0, licenseName.length - 2) : licenseName;
-            if (
-                //invalid licenses
-                !licenseName.toLowerCase().includes('without dependencies')
-                && !licenseName.toLowerCase().includes('aggregator')
-                && !licenseName.includes('SpEL')
-            ) {
-                licenseName = toLicenseShortName(clearValue(licenseName))
-                licenseVersion = clearValue(licenseVersion) || '1';
-                dependency.licenses.push(new License(licenseName, licenseVersion, scope, isLicenseWithLimit(`${licenseName} ${licenseVersion}`)));
-            }
+function extractDependencies(line: string, scope: string): Dependency | undefined {
+    const coordinates = line.match(/\(([^():\s]+:[^():\s]+:[^()\s]+)(?:\s+-\s+(.*))?\)\s*$/);
+    if (!coordinates) {
+        return undefined;
+    }
+    const dependency = new Dependency();
+    dependency.scope = scope;
+    dependency.line = coordinates[1];
+    [dependency.group, dependency.artifact, dependency.version] = dependency.line.split(':');
+    dependency.url = coordinates[2] || '';
+    const matches = line.slice(0, coordinates.index).match(/\(.*?\)/g) || [];
+    // (GPL2 w/ CPE)
+    for (const licenseStr of matches.flatMap((item) => item.split('w/')).flatMap((item) => item.split('/'))) {
+        let versions = licenseStr.match(VERSION_PATTERN);
+        let licenseVersion = versions && versions.length > 0 ? versions[versions.length - 1] : '';
+        let licenseNames = licenseStr.match(LICENSE_NAME_PATTERN);
+        let licenseName = licenseNames && licenseNames.length > 0 ? licenseNames[0] : '';
+        licenseName = licenseName.toLowerCase().endsWith(' v') ? licenseName.substring(0, licenseName.length - 2) : licenseName;
+        if (
+            //invalid licenses
+            !licenseName.toLowerCase().includes('without dependencies')
+            && !licenseName.toLowerCase().includes('aggregator')
+            && !licenseName.includes('SpEL')
+        ) {
+            licenseName = toLicenseShortName(clearValue(licenseName))
+            licenseVersion = clearValue(licenseVersion) || '1';
+            dependency.licenses.push(new License(licenseName, licenseVersion, scope, isLicenseWithLimit(`${licenseName} ${licenseVersion}`)));
         }
     }
     return dependency;
@@ -200,20 +218,9 @@ function getLicenseList(dependencies: Dependency[]): License[] {
 
 function clearValue(input: string): string {
     input = input || '';
-    input = input.replace('(', '').replace(')', '').replace('-', '').trim();
+    input = input.replace('(', '').replace(')', '').trim();
     input = input.toLowerCase().endsWith(' v') ? input.substring(0, input.length - 2).trim() : input;
     return input.endsWith('-') ? input.substring(0, input.length - 1).trim() : input;
-}
-
-function getMavenCmd(workDir: PathOrFileDescriptor, platform: string): string {
-    try {
-        let wrapperMapFile = path.join(workDir.toString(), '.mvn', 'wrapper', 'maven-wrapper.properties');
-        let has_wrapper = (fs.existsSync(path.join(workDir.toString(), 'mvnw.cmd')) || fs.existsSync(path.join(workDir.toString(), 'mvnw')) || fs.existsSync(wrapperMapFile));
-        return has_wrapper ? (platform === "win32" ? '.\\mvnw.cmd' : './mvnw') : 'mvn';
-    } catch (err) {
-        console.error(err);
-    }
-    return 'mvn';
 }
 
 function checkDependencies(dependencies: Dependency[], failLicenseRegexStr: string | null, failDependencyRegexStr: string | null): string[] {
@@ -247,45 +254,33 @@ function isLicenseWithLimit(license: string) {
     return false;
 }
 
-function parseDependencies(outputFile: string, scope: string) {
-    let dependencies: Dependency[] = [];
-    if (fs.existsSync(outputFile)) {
-        fs.readFileSync(outputFile, {encoding: 'utf-8'}).split(/\r?\n/).forEach(function (line: string) {
-            if (!isEmpty(line) && line.includes('(')) {
-                dependencies.push(extractDependencies(line, scope))
-            }
+function getResultsForScopes(scopes: string[], staging: string, workDir: string): ScopeResult {
+    const result: ScopeResult = {dependencies: [], licenses: []};
+    const windows = process.platform === 'win32';
+    const wrapper = windows ? '.\\mvnw.cmd' : './mvnw';
+    const maven = fs.existsSync(path.join(workDir, wrapper)) ? wrapper : 'mvn';
+    // Expand the path as one quoted value, even when it contains spaces or dollar signs.
+    const destination = windows ? '%MAVEN_LICENSE_OUTPUT%' : '$MAVEN_LICENSE_OUTPUT';
+    for (const scope of scopes) {
+        const otherScopes = AVAILABLE_SCOPES.filter(other => other !== scope).join(',');
+        const filename = `${scope}.raw`;
+        execSync(`${maven} license:add-third-party -U -Dlicense.outputDirectory="${destination}" -Dlicense.thirdPartyFilename=${filename} -Dlicense.excludedScopes=${otherScopes}`, {
+            cwd: workDir,
+            env: {...process.env, MAVEN_LICENSE_OUTPUT: staging},
+            stdio: ['ignore', 'ignore', 'pipe'],
+            timeout: 999999
         });
-    }
-    return dependencies;
-}
-
-
-function getResultsForScopes(excludeScopes: string | null, outputDir: string | Buffer | URL | number, workDir: string | Buffer | URL | number, platform: string, errors: string[]): ScopeResult {
-    const scopeResult: ScopeResult = {
-        dependencies: [],
-        licenses: []
-    };
-    const mavenCmd = getMavenCmd(workDir, platform);
-    for (let i = 0; i < AVAILABLE_SCOPES.length; i++) {
-        let scope = AVAILABLE_SCOPES[i];
-        if (!excludeScopes || !excludeScopes.includes(scope)) {
-            let outputFileRaw = path.join(outputDir.toString(), `${scope}.raw`);
-            let command_log = cmdLog(workDir, `${mavenCmd} license:add-third-party -U -Dlicense.outputDirectory="${path.dirname(outputFileRaw)}" -Dlicense.thirdPartyFilename="${path.basename(outputFileRaw)}" -Dlicense.excludedScopes="${AVAILABLE_SCOPES.filter(s => s !== scope).join(',')}"`);
-            if (isCommandError(command_log)) {
-                if (command_log) {
-                    errors.push(command_log);
-                }
-                break;
-            }
-            let scopeDependencies = parseDependencies(outputFileRaw, scope);
-            if (scopeDependencies.length > 0) {
-                let scopeLicenses = getLicenseList(scopeDependencies);
-                scopeResult.dependencies = scopeResult.dependencies.concat(scopeDependencies);
-                scopeResult.licenses = scopeResult.licenses.concat(scopeLicenses);
-            }
+        const report = path.join(staging, filename);
+        if (!fs.existsSync(report)) {
+            throw new Error(`Maven did not generate ${filename}`);
         }
+        const dependencies = fs.readFileSync(report, 'utf8').split(/\r?\n/)
+            .map(line => extractDependencies(line, scope))
+            .filter((dep): dep is Dependency => dep !== undefined);
+        result.dependencies.push(...dependencies);
+        result.licenses.push(...getLicenseList(dependencies));
     }
-    return scopeResult;
+    return result;
 }
 
 function setOutputs(result: Map<string, ResultType>, licenses: License[], dependencies: Dependency[]) {
@@ -311,15 +306,8 @@ function setOutputs(result: Map<string, ResultType>, licenses: License[], depend
     result.set('dependency_count_import', dependencies.filter(l => l.scope === 'import').length);
 
     result.set('scopes', licenses.map(l => l.scope).sort((a, b) => a.localeCompare(b)).filter((scope, i, arr) => i === 0 || arr[i - 1] !== scope).join(", "));
-    result.set('scopes_all', AVAILABLE_SCOPES.sort((a, b) => a.localeCompare(b)).join(', '));
+    result.set('scopes_all', [...AVAILABLE_SCOPES].sort((a, b) => a.localeCompare(b)).join(', '));
     console.log(`Saving results finish`)
-}
-
-function isCommandError(commandLog: string | null): boolean {
-    if (!commandLog) {
-        return false;
-    }
-    return commandLog.startsWith('Error:') || commandLog.includes('Command failed:');
 }
 
 module.exports = {run};

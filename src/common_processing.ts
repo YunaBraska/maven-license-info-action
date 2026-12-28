@@ -1,5 +1,4 @@
 import fs, {PathOrFileDescriptor} from "fs";
-import os from "os";
 import path from "path";
 
 export type ResultType = string | number | boolean | null;
@@ -91,38 +90,6 @@ export function replaceNullWithEmptyMap(input: Map<string, any>): Map<string, an
     return output;
 }
 
-export function cmd(workDir: PathOrFileDescriptor, ...commands: string[]): string | null {
-    return execCmd(workDir, false, commands);
-}
-
-export function cmdLog(workDir: PathOrFileDescriptor, ...commands: string[]): string | null {
-    return execCmd(workDir, true, commands);
-}
-
-export function execCmd(workDir: PathOrFileDescriptor, logError: boolean, commands: string[]): string | null {
-    for (const command of commands) {
-        let result = null;
-        try {
-            let devNull = os.platform().toLowerCase().startsWith('win') ? " 2>NUL" : " 2>/dev/null"
-            result = require('child_process').execSync(command + (logError ? devNull : ''), {
-                cwd: workDir.toString(),
-                encoding: 'utf8',
-                timeout: 999999
-            });
-        } catch (error) {
-            if (logError) {
-                console.debug(error);
-            }
-            return error?.toString() || 'Error';
-            // continue;
-        }
-        if (!isEmpty(result)) {
-            return result.trim();
-        }
-    }
-    return null;
-}
-
 export function listFiles(dir: PathOrFileDescriptor, deep: number, filter: string, resultList: PathOrFileDescriptor[], deep_current: number): PathOrFileDescriptor[] {
     deep_current = deep_current || 0
     resultList = resultList || []
@@ -132,8 +99,8 @@ export function listFiles(dir: PathOrFileDescriptor, deep: number, filter: strin
     const files = fs.readdirSync(dir.toString(), {withFileTypes: true});
     for (const file of files) {
         if (file.isDirectory()) {
-            listFiles(path.join(dir.toString(), file.name), deep, filter, resultList, deep_current++);
-        } else if (!filter || new RegExp(filter).test(file.name)) {
+            listFiles(path.join(dir.toString(), file.name), deep, filter, resultList, deep_current + 1);
+        } else if (file.isFile() && (!filter || new RegExp(filter).test(file.name))) {
             resultList.push(path.join(dir.toString(), file.name));
         }
     }

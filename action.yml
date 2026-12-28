@@ -6,7 +6,7 @@ inputs:
     required: false
     default: '.'
   deep:
-    description: 'folder scan deep (-1 == endless)'
+    description: 'Badge scan depth below work-dir. Use 0 for the project folder only or -1 for all subfolders.'
     required: false
     default: '-1'
   output-dir:

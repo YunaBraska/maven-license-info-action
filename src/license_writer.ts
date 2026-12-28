@@ -26,13 +26,17 @@ function writeLicensesJson(licenses: License[], outputFolder: PathOrFileDescript
     fs.writeFileSync(path.join(outputFolder.toString(), 'licenses.json'), JSON.stringify(licenses, null, 4));
 }
 
+function csvRow(...fields: (string | boolean)[]): string {
+    return fields.map(field => '"' + String(field).replace(/"/g, '""') + '"').join(',') + os.EOL;
+}
+
 function writeCsv(dependencies: Dependency[], outputFolder: PathOrFileDescriptor): void {
     console.log(`Writing file [dependencies.csv]`)
     const csvHeader = `"Line","Group","Artifact","Version","Scope","URL","Licenses"${os.EOL}`;
     const csvRows: string[] = [];
     dependencies.forEach((dep) => {
         const licenses = dep.licenses.map((lic) => `${lic.name} ${lic.version || ''}`).join(';');
-        csvRows.push(`"${dep.line}","${dep.group}","${dep.artifact}","${dep.version}","${dep.scope}","${dep.url}","${licenses}"${os.EOL}`);
+        csvRows.push(csvRow(dep.line, dep.group, dep.artifact, dep.version, dep.scope, dep.url, licenses));
     });
     fs.writeFileSync(path.join(outputFolder.toString(), 'dependencies.csv'), csvHeader + csvRows.join(''));
 }
@@ -42,9 +46,13 @@ function writeLicensesCsv(licenseMap: License[], outputFolder: PathOrFileDescrip
     const csvHeader = `"Name","Version","Limited","Scope"${os.EOL}`;
     const csvRows: string[] = [];
     licenseMap.forEach((l, scope) => {
-        csvRows.push(`"${l.name}","${l.version}","${l.isLimited}","${l.scope}"${os.EOL}`);
+        csvRows.push(csvRow(l.name, l.version, l.isLimited, l.scope));
     });
     fs.writeFileSync(path.join(outputFolder.toString(), 'licenses.csv'), csvHeader + csvRows.join(''));
+}
+
+function markdownRow(...fields: (string | boolean)[]): string {
+    return '| ' + fields.map(field => String(field).replace(/\|/g, '\\|')).join(' | ') + ' |' + os.EOL;
 }
 
 function writeMarkdown(dependencies: Dependency[], outputFolder: PathOrFileDescriptor): void {
@@ -62,7 +70,7 @@ function writeMarkdown(dependencies: Dependency[], outputFolder: PathOrFileDescr
     dependencyMap.forEach((deps, scope) => {
         deps.forEach((d) => {
             const licenses = d.licenses.map((license) => `${license.name}${license.version ? ` (${license.version})` : ''}`).join('<br>');
-            markdown += `| ${d.line} | ${d.group} | ${d.artifact} | ${d.version} | ${d.scope} | ${d.url} | ${licenses} |${os.EOL}`;
+            markdown += markdownRow(d.line, d.group, d.artifact, d.version, d.scope, d.url, licenses);
         });
     });
     fs.writeFileSync(path.join(outputFolder.toString(), 'dependencies.md'), markdown);
@@ -82,10 +90,14 @@ function writeLicensesMarkdown(licenses: License[], outputFolder: PathOrFileDesc
     markdown += `| ---- | ------- | ------- | ----- |${os.EOL}`;
     licenseMap.forEach((lic, scope) => {
         lic.forEach((l) => {
-            markdown += `| ${l.name} | ${l.version} | ${l.isLimited} | ${l.scope} |${os.EOL}`;
+            markdown += markdownRow(l.name, l.version, l.isLimited, l.scope);
         });
     });
     fs.writeFileSync(path.join(outputFolder.toString(), 'licenses.md'), markdown);
+}
+
+function xmlText(value: string): string {
+    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function writeXml(dependencyMap: Dependency[], outputFolder: PathOrFileDescriptor): void {
@@ -94,17 +106,17 @@ function writeXml(dependencyMap: Dependency[], outputFolder: PathOrFileDescripto
     xml += `<dependencies>${os.EOL}`
     dependencyMap.forEach((dep) => {
         xml += `    <dependency>${os.EOL}`
-        xml += `        <groupId>${dep.group}</groupId>${os.EOL}`
-        xml += `        <artifactId>${dep.artifact}</artifactId>${os.EOL}`
-        xml += `        <version>${dep.version}</version>${os.EOL}`
-        xml += `        <scope>${dep.scope}</scope>${os.EOL}`
-        xml += `        <url>${dep.url}</url>${os.EOL}`
+        xml += `        <groupId>${xmlText(dep.group)}</groupId>${os.EOL}`
+        xml += `        <artifactId>${xmlText(dep.artifact)}</artifactId>${os.EOL}`
+        xml += `        <version>${xmlText(dep.version)}</version>${os.EOL}`
+        xml += `        <scope>${xmlText(dep.scope)}</scope>${os.EOL}`
+        xml += `        <url>${xmlText(dep.url)}</url>${os.EOL}`
         xml += `        <licenses>${os.EOL}`;
         dep.licenses.forEach((license) => {
             xml += `            <license>${os.EOL}`
-            xml += `                <name>${license.name}</name>${os.EOL}`;
+            xml += `                <name>${xmlText(license.name)}</name>${os.EOL}`;
             if (license.version) {
-                xml += `                <version>${license.version}</version>${os.EOL}`;
+                xml += `                <version>${xmlText(license.version)}</version>${os.EOL}`;
             }
             xml += `            </license>${os.EOL}`;
         });
@@ -121,9 +133,9 @@ function writeLicensesXml(licenseMap: License[], outputFolder: PathOrFileDescrip
     xml += `<licenses>${os.EOL}`
     licenseMap.forEach((l, scope) => {
         xml += `    <license>${os.EOL}`
-        xml += `        <name>${l.name}</name>${os.EOL}`
-        xml += `        <version>${l.version}</version>${os.EOL}`
-        xml += `        <version>${l.scope}</version>${os.EOL}`
+        xml += `        <name>${xmlText(l.name)}</name>${os.EOL}`
+        xml += `        <version>${xmlText(l.version)}</version>${os.EOL}`
+        xml += `        <scope>${xmlText(l.scope)}</scope>${os.EOL}`
         xml += `        <limited>${l.isLimited}</limited>${os.EOL}`
         xml += `    </license>${os.EOL}`
     });
