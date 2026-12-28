@@ -37,23 +37,15 @@ const LICENSE_LIMIT_LIST = [
 
 if (require.main === module) {
     try {
-        let workDir = core.getInput('work-dir');
+        const workspace = process.env.GITHUB_WORKSPACE;
+        const baseDir = workspace && fs.existsSync(workspace) ? workspace : process.cwd();
+        const workDir = path.resolve(baseDir, core.getInput('work-dir'));
         let failLicenseRegex = core.getInput('fail-license-regex') || null;
         let failDependencyRegex = core.getInput('fail-dependency-regex') || null;
-        let outputDir = core.getInput('output-dir') || null;
+        const outputDir = core.getInput('output-dir');
         let deep = parseInt(core.getInput('deep')) || -1;
         let excludeScopes = core.getInput('exclude-scopes') || null;
         let nullToEmpty = core.getInput('null-to-empty') || null;
-
-        let workspace = process.env['GITHUB_WORKSPACE']?.toString() || null;
-        if (!workDir || workDir === '.') {
-            workDir = getWorkingDirectory(workspace);
-        } else if (!path.isAbsolute(workDir.toString())) {
-            outputDir = path.join(__dirname, workDir.toString())
-        }
-        if (outputDir === '.') {
-            outputDir = workDir;
-        }
 
         let runResult = run(
             workDir,
@@ -328,10 +320,6 @@ function isCommandError(commandLog: string | null): boolean {
         return false;
     }
     return commandLog.startsWith('Error:') || commandLog.includes('Command failed:');
-}
-
-function getWorkingDirectory(workspace: string | undefined | null): PathOrFileDescriptor {
-    return workspace && fs.existsSync(workspace) ? workspace : process.cwd();
 }
 
 module.exports = {run};

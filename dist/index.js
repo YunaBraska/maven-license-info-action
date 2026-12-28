@@ -267,7 +267,6 @@ exports.listFiles = listFiles;
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
-var _a;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 const common_processing_1 = __nccwpck_require__(3040);
 const path_1 = __importDefault(__nccwpck_require__(1017));
@@ -293,23 +292,15 @@ const LICENSE_LIMIT_LIST = [
 ];
 if (require.main === require.cache[eval('__filename')]) {
     try {
-        let workDir = core.getInput('work-dir');
+        const workspace = process.env.GITHUB_WORKSPACE;
+        const baseDir = workspace && fs.existsSync(workspace) ? workspace : process.cwd();
+        const workDir = path_1.default.resolve(baseDir, core.getInput('work-dir'));
         let failLicenseRegex = core.getInput('fail-license-regex') || null;
         let failDependencyRegex = core.getInput('fail-dependency-regex') || null;
-        let outputDir = core.getInput('output-dir') || null;
+        const outputDir = core.getInput('output-dir');
         let deep = parseInt(core.getInput('deep')) || -1;
         let excludeScopes = core.getInput('exclude-scopes') || null;
         let nullToEmpty = core.getInput('null-to-empty') || null;
-        let workspace = ((_a = process.env['GITHUB_WORKSPACE']) === null || _a === void 0 ? void 0 : _a.toString()) || null;
-        if (!workDir || workDir === '.') {
-            workDir = getWorkingDirectory(workspace);
-        }
-        else if (!path_1.default.isAbsolute(workDir.toString())) {
-            outputDir = path_1.default.join(__dirname, workDir.toString());
-        }
-        if (outputDir === '.') {
-            outputDir = workDir;
-        }
         let runResult = run(workDir, deep, failLicenseRegex, failDependencyRegex, outputDir, excludeScopes, !(0, common_processing_1.isEmpty)(nullToEmpty) ? nullToEmpty.toLowerCase() === 'true' : true);
         let result = runResult.result;
         result.set('GITHUB_WORKSPACE', workspace || null);
@@ -544,9 +535,6 @@ function isCommandError(commandLog) {
         return false;
     }
     return commandLog.startsWith('Error:') || commandLog.includes('Command failed:');
-}
-function getWorkingDirectory(workspace) {
-    return workspace && fs.existsSync(workspace) ? workspace : process.cwd();
 }
 module.exports = { run };
 

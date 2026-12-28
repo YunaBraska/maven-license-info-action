@@ -2,7 +2,7 @@ name: 'Maven License Info Action'
 description: 'This file contains a list of the dependencies and their licenses'
 inputs:
   work-dir:
-    description: 'work dir ("." = current dir)'
+    description: 'Maven project directory. Relative paths start at the GitHub workspace.'
     required: false
     default: '.'
   deep:
@@ -10,7 +10,7 @@ inputs:
     required: false
     default: '-1'
   output-dir:
-    description: 'output dir for files [licenses.txt, licenses.md, licenses.csv, licenses.json, licenses.xml] ("." = current dir)'
+    description: 'Directory for license and dependency reports. Relative paths start at work-dir. Use "." for work-dir itself.'
     required: false
     default: 'target/maven-license-info-action'
   exclude-scopes:
