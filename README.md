@@ -71,8 +71,8 @@ See also [Common Software License Table](https://github.com/YunaBraska/software-
 
 | parameter             | default                          | description                                                                                                      |
 |-----------------------|----------------------------------|------------------------------------------------------------------------------------------------------------------|
-| work-dir              | '.'                              | Work dir                                                                                                         |
-| output-dir            | target/maven-license-info-action | output dir for files \[licenses.txt, licenses.md, licenses.csv, licenses.json, licenses.xml] ("." = current dir) |
+| work-dir              | '.'                              | Maven project directory. Relative paths start at `GITHUB_WORKSPACE` or the current directory outside Actions.    |
+| output-dir            | target/maven-license-info-action | Directory for license and dependency reports. Relative paths start at `work-dir`. Use `.` for `work-dir` itself. |
 | exclude-scopes        | null                             | A comma separated list of scopes to exclude (e.g. test,provided,system)                                          |
 | fail-license-regex    | null                             | Regex on licenses which will cause the build to fail e.g. 'Apache License'                                       |
 | fail-dependency-regex | null                             | Regex on dependency which will cause the build to fail e.g. 'org.apache:maven:1*'                                |
