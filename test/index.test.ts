@@ -1,29 +1,27 @@
 import * as fs from "fs";
-import {PathOrFileDescriptor} from "fs";
 import * as os from 'os';
 import * as path from 'path';
 import {isEmpty} from '../src/common_processing';
 
 const main = require('../src/index');
 
-let workDir: PathOrFileDescriptor;
+let workDir: string;
 
 beforeEach(() => {
-    workDir = path.join(os.tmpdir(), 'license_info_action_test');
-    removeDir(workDir);
-    copyDir(path.join(__dirname, addWinSupport('resources/maven/project/wrapper_17')), workDir)
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'license-project-'));
+    fs.cpSync(path.join(__dirname, 'resources/maven/project/wrapper_17'), workDir, {recursive: true});
 });
 
 afterEach(() => {
-    removeDir(workDir);
+    fs.rmSync(workDir, {recursive: true, force: true, maxRetries: 10});
 });
 
 test('Test on empty dir', () => {
-    workDir = path.join(workDir.toString(), 'empty_dir');
-    fs.mkdirSync(workDir);
-    let outputs = main.run(workDir, -1, null, null, null, null, null);
+    const emptyDir = path.join(workDir, 'empty_dir');
+    fs.mkdirSync(emptyDir);
+    let outputs = main.run(emptyDir, -1, null, null, null, null, null);
     withResultLogOnFailure(outputs, () => {
-        expect(outputs.errors[0]).toEqual(`Empty work-dir [${workDir}] - nothing to process`);
+        expect(outputs.errors[0]).toEqual(`Empty work-dir [${emptyDir}] - nothing to process`);
         expect(outputs.errors.length).toEqual(1);
     });
 });
@@ -83,6 +81,60 @@ test('Test on wrapper_17 dir with scope excludes', () => {
     });
 });
 
+test('preserves Maven coordinates and URLs in filters and reports', () => {
+    const output = path.join(workDir, 'license reports');
+    const coordinate = 'ch.qos.logback:logback-classic:1.4.5';
+    const outputs = main.run(workDir, -1, null, ':logback-classic:', output, 'test,import,provided,runtime,system', true);
+    expect(outputs.errors).toEqual([`Dependency [${coordinate}] matches the failDependencyRegex`]);
+    expect(outputs.result.get('dependency_list')).toContain(coordinate);
+    const dependencies = JSON.parse(fs.readFileSync(path.join(output, 'dependencies.json'), 'utf8'));
+    expect(dependencies).toContainEqual(expect.objectContaining({
+        line: coordinate, artifact: 'logback-classic', url: 'http://logback.qos.ch/logback-classic'
+    }));
+    const licenses = fs.readFileSync(path.join(output, 'licenses.xml'), 'utf8');
+    expect(licenses).toContain('<scope>compile</scope>');
+    expect(licenses).not.toContain('<version>compile</version>');
+});
+
+test('leaves reports and badges intact when Maven fails', () => {
+    const project = workDir;
+    const report = path.join(project, 'licenses.json');
+    const badges = path.join(project, 'ShieldDemo.md');
+    const original = fs.readFileSync(badges, 'utf8');
+    fs.writeFileSync(report, '[{"name":"MIT"}]');
+    fs.writeFileSync(path.join(project, 'pom.xml'), '<project>');
+
+    const outputs = main.run(project, -1, null, null, '.', null, true);
+
+    expect(outputs.errors).toHaveLength(1);
+    expect(JSON.parse(outputs.result.get('errors'))).toEqual(outputs.errors);
+    expect(fs.readFileSync(report, 'utf8')).toBe('[{"name":"MIT"}]');
+    expect(fs.readFileSync(badges, 'utf8')).toBe(original);
+});
+
+test('preserves special characters in each report format and accepts dependencies without URLs', () => {
+    const project = workDir;
+    const pom = path.join(project, 'pom.xml');
+    fs.writeFileSync(pom, fs.readFileSync(pom, 'utf8').replace('<properties>',
+        '<properties><license.fileTemplate>${basedir}/third-party.ftl</license.fileTemplate>'));
+    fs.writeFileSync(path.join(project, 'third-party.ftl'), [
+        '(Example"A"&B|C) Library (sample:my-lib:1.0-rc1 - https://example.org/a-b?x=1&y=2)',
+        '(MIT) Local (sample:local:2.0)'
+    ].join('\n'));
+
+    const outputs = main.run(project, -1, null, null, '.', 'test,import,provided,runtime,system', true);
+
+    expect(outputs.errors).toEqual([]);
+    expect(outputs.result.get('dependency_list')).toEqual('sample:local:2.0, sample:my-lib:1.0-rc1');
+    const report = (file: string) => fs.readFileSync(path.join(project, file), 'utf8');
+    expect(report('dependencies.xml')).toContain('https://example.org/a-b?x=1&amp;y=2');
+    expect(report('licenses.xml')).toContain('Example"A"&amp;B|C');
+    expect(report('licenses.csv')).toContain('Example""A""&B|C');
+    expect(report('dependencies.csv')).toContain('Example""A""&B|C');
+    expect(report('licenses.md')).toContain('B\\|C');
+    expect(report('dependencies.md')).toContain('B\\|C');
+});
+
 test('Test on wrapper_17 dir with fail regex', () => {
     let outputs = main.run(workDir, -1, 'AGPL', 'itextpdf', null, 'compile, import, provided, runtime, system', null);
     withResultLogOnFailure(outputs, () => {
@@ -113,15 +165,30 @@ test('Test on wrapper_17 dir with fail regex', () => {
 });
 
 test('Test on wrapper_17 dir with different output dir', () => {
-    let outputs = main.run(workDir, -1, null, null, addWinSupport('docs/licenses'), 'compile, import, provided, runtime, system', null);
+    const output = path.join('docs', 'licenses $USD');
+    let outputs = main.run(workDir, -1, null, null, output, 'compile, import, provided, runtime, system', null);
     withResultLogOnFailure(outputs, () => {
         expect(outputs.result.get('scopes')).toEqual('test');
         expect(outputs.result.get('scopes_all')).toEqual('compile, import, provided, runtime, system, test');
-        expect(outputs.result.get('output-dir')).toContain(addWinSupport('docs/licenses'));
+        expect(outputs.result.get('output-dir')).toEqual(path.join(workDir, output));
         expect(outputs.result.get('dependency_count')).toEqual(29);
         expect(outputs.result.get('license_count')).toEqual(6);
         expect(outputs.errors.length).toEqual(0);
     });
+});
+
+test('rejects a stale report when Maven skips license generation', () => {
+    const project = workDir;
+    const pom = path.join(project, 'pom.xml');
+    fs.writeFileSync(pom, fs.readFileSync(pom, 'utf8').replace('<properties>',
+        '<properties><license.skipAddThirdParty>true</license.skipAddThirdParty>'));
+    fs.writeFileSync(path.join(project, 'compile.raw'), 'stale report');
+
+    const outputs = main.run(project, -1, null, null, '.', 'test,import,provided,runtime,system', true);
+
+    expect(outputs.errors).toHaveLength(1);
+    expect(outputs.errors[0]).toContain('compile.raw');
+    expect(fs.existsSync(path.join(project, 'licenses.json'))).toBe(false);
 });
 
 test('Test isEmpty', () => {
@@ -135,65 +202,6 @@ test('Test isEmpty', () => {
     expect(isEmpty(0)).toEqual(false);
     expect(isEmpty(1)).toEqual(false);
 });
-
-function removeDir(folderPath: PathOrFileDescriptor) {
-    for (let i = 0; i < 10; i++) {
-        try {
-            if (fs.existsSync(folderPath.toString())) {
-                fs.readdirSync(folderPath.toString()).forEach((file, index) => {
-                    const curPath = path.join(folderPath.toString(), file);
-                    if (fs.lstatSync(curPath).isDirectory()) {
-                        // recurse
-                        removeDir(curPath);
-                    } else {
-                        // delete file
-                        fs.unlinkSync(curPath);
-                    }
-                });
-                fs.rmdirSync(folderPath.toString());
-            }
-        } catch (error) {
-            console.log(`Remove attempt [${{i}}] dir [${folderPath.toString()}]`);
-            const start = Date.now();
-            while (Date.now() - start < 512) {
-            }
-            continue;
-        }
-        break;
-    }
-}
-
-function copyDir(source: string, destination: string) {
-    // Create the destination directory if it doesn't exist
-    if (!fs.existsSync(destination)) {
-        fs.mkdirSync(destination);
-    }
-
-    // Get a list of all files and directories in the source directory
-    const files = fs.readdirSync(source);
-
-    // Loop through each file or directory in the source directory
-    for (const file of files) {
-        // Get the full path of the current file or directory
-        const currentPath = path.join(source, file);
-
-        // Get the stats of the current file or directory
-        const stats = fs.statSync(currentPath);
-
-        // If it's a file, copy it to the destination directory
-        if (stats.isFile()) {
-            fs.copyFileSync(currentPath, path.join(destination, file));
-        }
-        // If it's a directory, recursively copy its contents to the destination directory
-        else if (stats.isDirectory()) {
-            copyDir(currentPath, path.join(destination, file));
-        }
-    }
-}
-
-function addWinSupport(url: string): string {
-    return process.platform === "win32" ? url.replace(/\//g, '\\') : url;
-}
 
 function withResultLogOnFailure(outputs: { result: Map<string, unknown> }, runAsserts: () => void) {
     try {

@@ -73,18 +73,21 @@ See also [Common Software License Table](https://github.com/YunaBraska/software-
 |-----------------------|----------------------------------|------------------------------------------------------------------------------------------------------------------|
 | work-dir              | '.'                              | Maven project directory. Relative paths start at `GITHUB_WORKSPACE` or the current directory outside Actions.    |
 | output-dir            | target/maven-license-info-action | Directory for license and dependency reports. Relative paths start at `work-dir`. Use `.` for `work-dir` itself. |
+| deep                  | -1                               | Badge scan depth relative to `work-dir`. `0` checks only that folder. `-1` checks all subfolders.                |
 | exclude-scopes        | null                             | A comma separated list of scopes to exclude (e.g. test,provided,system)                                          |
 | fail-license-regex    | null                             | Regex on licenses which will cause the build to fail e.g. 'Apache License'                                       |
 | fail-dependency-regex | null                             | Regex on dependency which will cause the build to fail e.g. 'org.apache:maven:1*'                                |
 | null-to-empty         | true                             | Replaces null values with empty strings                                                                          |
 
+If Maven fails or skips a requested report, the action fails and leaves the previous reports and badges in place.
+
 ### Outputs
 
 | Name                      | Example                                                                                   | Default | Description                                                                                                          |
 |---------------------------|-------------------------------------------------------------------------------------------|---------|----------------------------------------------------------------------------------------------------------------------|
-| scopes                    | Compile, Test                                                                             | ''      | Number of third party dependencies                                                                                   |
-| scopes_all                | compile, import, provided, runtime, system, test                                          | ''      | Number of third party dependencies                                                                                   |
-| dependency_list           | org.maven:artifact:1.2.3, org.apache:artifact:4.5.6                                       | ''      | Branch_default commits that are not in the branch                                                                    |
+| scopes                    | Compile, Test                                                                             | ''      | Scopes with detected licenses                                                                                        |
+| scopes_all                | compile, import, provided, runtime, system, test                                          | ''      | All supported Maven scopes                                                                                           |
+| dependency_list           | org.maven:artifact:1.2.3, org.apache:artifact:4.5.6                                       | ''      | Comma-separated Maven coordinates (`groupId:artifactId:version`)                                                     |
 | dependency_count          | 63                                                                                        | 0       | Number of third party dependencies                                                                                   |
 | dependency_count_compile  | 34                                                                                        | 0       | Number of third party dependencies for scope \[compile]                                                              |
 | dependency_count_import   | 0                                                                                         | 0       | Number of third party dependencies for scope \[import]                                                               |
@@ -107,7 +110,7 @@ See also [Common Software License Table](https://github.com/YunaBraska/software-
 * clean environment: `./clean_node.sh`
 * Build: `npm run build` to "compile" `index.ts` to `./lib/index.js`
 * Test: `npm run test`
-* NodeJs 20: do not upgrade nodeJs as GitHub actions latest version is 20
+* Use Node.js 24 to match `action.yml`.
 * Hint: please do not remove the node modules as they are required for custom GitHub actions :(
 
 [build_shield]: https://github.com/YunaBraska/maven-license-info-action/actions/workflows/publish.yml/badge.svg
